@@ -1,0 +1,8 @@
+agent:
+  base_url: https://api.deepseek.com
+  model: deepseek-flash
+  stream: true
+  reasoning_effort: high
+
+server:
+  grpc_port: 9100

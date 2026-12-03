@@ -3,7 +3,7 @@
 import grpc
 import warnings
 
-from gen import agent_pb2 as gen_dot_agent__pb2
+from gomall_agent.gen import agent_pb2 as gomall__agent_dot_gen_dot_agent__pb2
 
 GRPC_GENERATED_VERSION = '1.85.4'
 GRPC_VERSION = grpc.__version__
@@ -18,7 +18,7 @@ except ImportError:
 if _version_not_supported:
     raise RuntimeError(
         f'The grpc package installed is at version {GRPC_VERSION},'
-        + ' but the generated code in gen/agent_pb2_grpc.py depends on'
+        + ' but the generated code in gomall_agent/gen/agent_pb2_grpc.py depends on'
         + f' grpcio>={GRPC_GENERATED_VERSION}.'
         + f' Please upgrade your grpc module to grpcio>={GRPC_GENERATED_VERSION}'
         + f' or downgrade your generated code using grpcio-tools<={GRPC_VERSION}.'
@@ -36,8 +36,8 @@ class agentServiceStub:
         """
         self.Ask = channel.unary_stream(
                 '/agent.v1.agentService/Ask',
-                request_serializer=gen_dot_agent__pb2.AskRequest.SerializeToString,
-                response_deserializer=gen_dot_agent__pb2.AskResponse.FromString,
+                request_serializer=gomall__agent_dot_gen_dot_agent__pb2.AskRequest.SerializeToString,
+                response_deserializer=gomall__agent_dot_gen_dot_agent__pb2.AskResponse.FromString,
                 _registered_method=True)
 
 
@@ -55,8 +55,8 @@ def add_agentServiceServicer_to_server(servicer, server):
     rpc_method_handlers = {
             'Ask': grpc.unary_stream_rpc_method_handler(
                     servicer.Ask,
-                    request_deserializer=gen_dot_agent__pb2.AskRequest.FromString,
-                    response_serializer=gen_dot_agent__pb2.AskResponse.SerializeToString,
+                    request_deserializer=gomall__agent_dot_gen_dot_agent__pb2.AskRequest.FromString,
+                    response_serializer=gomall__agent_dot_gen_dot_agent__pb2.AskResponse.SerializeToString,
             ),
     }
     generic_handler = grpc.method_handlers_generic_handler(
@@ -84,8 +84,8 @@ class agentService:
             request,
             target,
             '/agent.v1.agentService/Ask',
-            gen_dot_agent__pb2.AskRequest.SerializeToString,
-            gen_dot_agent__pb2.AskResponse.FromString,
+            gomall__agent_dot_gen_dot_agent__pb2.AskRequest.SerializeToString,
+            gomall__agent_dot_gen_dot_agent__pb2.AskResponse.FromString,
             options,
             channel_credentials,
             insecure,
