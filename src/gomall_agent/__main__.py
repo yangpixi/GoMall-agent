@@ -1,13 +1,18 @@
 import asyncio
 
 import grpc.aio
+from dotenv import load_dotenv
 
+from gomall_agent.agent.tools.registry import register_func
 from gomall_agent.config import config
 from gomall_agent.gen import agent_pb2_grpc
 from gomall_agent.transport.grpc.server import AgentServer
 
 
 async def main():
+    load_dotenv()
+    register_func("gomall_agent.agent.tools")
+
     server = grpc.aio.server()
     agent_pb2_grpc.add_agentServiceServicer_to_server(
         AgentServer(), server)
@@ -20,8 +25,10 @@ async def main():
     finally:
         await server.stop(grace=0)
 
+
 def run():
     asyncio.run(main())
+
 
 if __name__ == "__main__":
     run()

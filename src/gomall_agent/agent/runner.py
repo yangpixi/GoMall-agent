@@ -1,133 +1,121 @@
 import json
-import os
+import traceback
+from collections.abc import AsyncIterator
+from typing import Any
 
-from dotenv import load_dotenv
-from openai import OpenAI, Stream
-from openai.types.chat import ChatCompletionChunk
+from openai import AsyncOpenAI
 
-from gomall_agent.agent.models.steam_response import StreamResponse
-from gomall_agent.agent.utils.tool import tool
-from gomall_agent.config import config
-
-load_dotenv()
-
-client = OpenAI(
-    api_key=os.getenv("DEEPSEEK_KEY"),
-    base_url=config.agent.base_url
-)
-
-messages = [
-    {"role": "system", "content": "You are a helpful assistant"}
-]
+from gomall_agent.agent.models.chat_tool import ChatTool
+from gomall_agent.agent.models.stream_response import StreamEvent
+from gomall_agent.config import AgentConfig
 
 
-@tool
-def add_num(num1: int, num2: int) -> int:
-    """
-    计算两数之和
-    :param num1: 第一个数字
-    :param num2: 第二个数字
-    :return: 两数之和
-    """
-    return num1 + num2
+class LLMService:
+    def __init__(self, secret_key: str, config: AgentConfig, tools: dict[str, ChatTool]):
+        self._secret_key = secret_key
+        self._stream = config.stream
+        self._reasoning_effort = config.reasoning_effort
+        self._model = config.model
+        self._base_url = config.base_url
+        self._client = AsyncOpenAI(
+            api_key=self._secret_key,
+            base_url=self._base_url
+        )
+        self._tools = tools
+        self._messages: list[dict[str, Any]] = [
+            {"role": "system", "content": "You are a helpful assistant"}
+        ]  # message list
 
+    def ask(self, message: str) -> AsyncIterator[StreamEvent]:
+        self._messages.append({"role": "user", "content": message})
+        return self._agent_loop(max_loop=20)
 
-@tool
-def multiple_num(num1: int, num2: int) -> int:
-    """
-    计算两数之积
-    :param num1: 第一个数字
-    :param num2: 第二个数字
-    :return: 两数之积
-    """
-    return num1 * num2
+    async def _agent_loop(self, max_loop: int) -> AsyncIterator[StreamEvent]:
 
+        try:
+            for _ in range(max_loop):
+                stream = await self._client.chat.completions.create(
+                    model=self._model,
+                    messages=self._messages,
+                    stream=self._stream,
+                    reasoning_effort=self._reasoning_effort,
+                    tools=[x.func_des for x in self._tools.values()],
+                )
 
-registered_tools = {
-    "add_num": add_num,
-    "multiple_num": multiple_num
-}
+                thinking_parts: list[str] = []
+                content_parts: list[str] = []
+                tools = {}
+                has_printed_thinking = False
+                has_printed_reply = False
 
+                # handle llm stream
+                async for chunk in stream:
+                    finish_reason = chunk.choices[0].finish_reason
+                    if finish_reason == "stop":
+                        yield StreamEvent(
+                            kind="done",
+                        )
+                    delta = chunk.choices[0].delta
+                    if hasattr(delta, "reasoning_content") and delta.reasoning_content:
+                        thinking_parts.append(delta.reasoning_content)
+                        if not has_printed_thinking:
+                            print("\nTHINKING: ", end="")
+                            has_printed_thinking = True
+                        print(delta.reasoning_content, end="", flush=True)
+                        yield StreamEvent(
+                            kind="thinking",
+                            content=delta.reasoning_content
+                        )
 
-def send_message(messages: list):
-    return client.chat.completions.create(
-        model=config.agent.model,
-        messages=messages,
-        stream=config.agent.stream,
-        reasoning_effort=config.agent.reasoning_effort,
-        tools=[add_num.func_des, multiple_num.func_des],
-    )
+                    if delta.tool_calls:
+                        for tool_call in delta.tool_calls:
+                            index = tool_call.index
+                            if index not in tools:
+                                tools[index] = {
+                                    "id": tool_call.id,
+                                    "function": {
+                                        "arguments": "",
+                                        "name": tool_call.function.name
+                                    },
+                                    "type": "function"
+                                }
+                            if tool_call.function.arguments:
+                                tools[index]["function"]["arguments"] += tool_call.function.arguments
 
+                    if delta.content:
+                        if not has_printed_reply:
+                            print("\nREPLY: ", end="")
+                            has_printed_reply = True
+                        print(delta.content, end="", flush=True)
+                        content_parts.append(delta.content)
 
-def handle_stream(stream: Stream[ChatCompletionChunk]) -> StreamResponse:
-    thinking = ""
-    content = ""
-    tools = {}
-    has_printed_thinking = False
-    has_printed_reply = False
-    for chunk in stream:
-        delta = chunk.choices[0].delta
-        if hasattr(delta, "reasoning_content") and delta.reasoning_content:
-            thinking += delta.reasoning_content
-            if not has_printed_thinking:
-                print("\nTHINKING: ", end="")
-                has_printed_thinking = True
-            print(delta.reasoning_content, end="", flush=True)
-        if delta.content:
-            content += delta.content
-            if not has_printed_reply:
-                print("\nREPLY: ", end="")
-                has_printed_reply = True
-            print(delta.content, end="", flush=True)
-        if delta.tool_calls:
-            for tool_call in delta.tool_calls:
-                index = tool_call.index
-                if index not in tools:
-                    tools[index] = {
-                        "id": tool_call.id,
-                        "function": {
-                            "arguments": "",
-                            "name": tool_call.function.name
-                        },
-                        "type": "function"
-                    }
-                if tool_call.function.arguments:
-                    tools[index]["function"]["arguments"] += tool_call.function.arguments
-    return StreamResponse(
-        content=content,
-        thinking=thinking,
-        tool_calls=tools
-    )
+                        # returns text chunk directly
+                        yield StreamEvent(
+                            kind="text",
+                            content=delta.content
+                        )
 
+                full_content = "".join(content_parts)
+                full_thinking = "".join(thinking_parts)
+                if full_content:
+                    self._messages.append({"role": "assistant", "content": full_content})
+                if full_thinking:
+                    self._messages.append({"role": "assistant", "reasoning_content": full_thinking})
 
-# noinspection PyTypeChecker
-def chat(message: str):
-    messages.append({"role": "user", "content": message})
+                if len(tools) == 0:
+                    return
 
-    stream = send_message(messages)
-    response = handle_stream(stream)
+                self._messages.append({"role": "assistant", "tool_calls": [tools[i] for i in sorted(tools)]})
 
-    if len(response.tool_calls) != 0:
-        messages.append({"role": "assistant", "tool_calls": response.tool_calls.values()})
-        for func_detail in response.tool_calls.values():
-            calling_id = func_detail["id"]
-            parameters = json.loads(func_detail["function"]["arguments"])
-            func_name = func_detail["function"]["name"]
-            func = registered_tools.get(func_name).func
-            res = func(**parameters)
+                # calling function
+                for func_detail in tools.values():
+                    calling_id = func_detail["id"]
+                    parameters = json.loads(func_detail["function"]["arguments"])
+                    func_name = func_detail["function"]["name"]
+                    func = self._tools.get(func_name).func
+                    res = func(**parameters)
 
-            messages.append({"role": "tool", "tool_call_id": calling_id, "content": str(res)})
-
-        # after calling all tools
-        stream = send_message(messages)
-        handle_stream(stream)
-    else:
-        messages.append({"role": "assistant", "content": response.content})
-
-
-if __name__ == "__main__":
-    while True:
-        msg = input("\n请输入问题: ")
-        if msg == "exit":
-            break
-        chat(msg)
+                    self._messages.append({"role": "tool", "tool_call_id": calling_id, "content": str(res)})
+        except Exception:
+            traceback.print_exc()
+            raise
