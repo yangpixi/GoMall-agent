@@ -3,6 +3,9 @@ from pathlib import Path
 import yaml
 from pydantic import BaseModel, ValidationError
 
+from gomall_agent.exceptions import MissingConfigError, ConfigValidationError
+
+
 class AgentConfig(BaseModel):
     base_url: str
     model: str
@@ -22,7 +25,6 @@ def _load_config(path: str) -> Config:
     try:
         return Config.model_validate(c)
     except ValidationError as e:
-        # Pydantic 会给出非常详细的字段错误信息
-        raise SystemExit(f"failed to load config:\n{e}") from e
+        raise ConfigValidationError("configs/config.yaml") from e
 
 config = _load_config("configs/config.yaml")
